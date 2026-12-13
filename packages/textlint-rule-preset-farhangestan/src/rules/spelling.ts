@@ -26,7 +26,7 @@ import hamza from "../dict/hamza.json";
 import arabic from "../dict/arabic.json";
 import multiSpelling from "../dict/multi-spelling.json";
 import { tail1 } from "../util/tail";
-import { gluedWord, brokenWord } from "./glued-words";
+import { gluedWord, beVerb, brokenWord, GLUED_PRONOUNS } from "./glued-words";
 import { commonNoun } from "./word-spacing";
 import hazmAdjectives from "../dict/hazm-adjectives.json";
 import posTags from "../dict/ezafe-pos.json";
@@ -325,6 +325,13 @@ function glued(m: RegExpExecArray, inSpoken: boolean): PatternResult | null {
     // a piece of a word broken by a space: the broken-word check («بدرو ازه»)
     const next = m.input.slice(end).match(/^ ([\p{L}\u200c]+)/u)?.[1] ?? "";
     if ((next && brokenWord(w, next)) || (prev && brokenWord(prev, w))) return null;
+    // «ب» + a verb stem that is a noun too («ببخش»: «به بخش»?): right after «را» or closing its clause it is the verb
+    // («مرا ببخش.»; 1.23.0, the long-text test)
+    // (and after another such verb and «و»: «بریز و بپاش»; the spoken «بیاد» closing its clause or after «در/بر»: «در بیاد؟»)
+    const before = m.input.slice(Math.max(0, start - 14), start);
+    const closes = /^[؟?!.،؛»)]*\s*(?:[.!؟?،؛»)\n]|$)/.test(m.input.slice(end));
+    if (g.guess && beVerb(w) && (/(?:را|رو) $/.test(before) || closes || beVerb(before.match(/([\u0621-\u06cc]+) و $/)?.[1] ?? ""))) return null;
+    if (g.guess && /^بیا(?:د|م|ی|ن|یم|ین|ید)$/.test(w) && (closes || /(?:^| )(?:در|بر|رو|را|هم|بیرون|پایین|بالا|پیش) $/.test(before))) return null;
     // a name glued to «با»، «و»… comes back in its text («باباکو»)
     if (g.weak && (twice(m.input, w) || recurs(documentText(), w))) return null;
     const ra = / را$/.test(g.to);
@@ -337,6 +344,34 @@ function glued(m: RegExpExecArray, inSpoken: boolean): PatternResult | null {
     if (g.guess) return { message: `«${w}» در واژه‌نامه نیست؛ شاید ${or([g.to, ...g.others])}`, replacement: g.to, alternatives: g.others, fix: false, source };
     const what = ra ? "«را» کلمۀ جداست" : "حرف اضافه یا ربط کلمۀ جداست";
     return { message: `«${w}» دو کلمۀ چسبیده است؛ ${what}: ${or([g.to, ...g.others])}`, replacement: g.to, alternatives: g.others, choice: true, source };
+}
+
+const S_KE = "دستور خط، «حروف ربط مرکّب»، ص ۷۰";
+/**
+ * «که» run into the word before it, the old way (1.23.0, the long-text test: «همانطوریکه»، «آنجائیکه» got no card): a
+ * word in «ی» + «که» that no dictionary has, the word before «که» a frequent one whose «ی» is the indefinite one
+ * («زمانیکه»، «کسانیکه»، «جاییکه»). The book: «که» after an open group takes a full space («به‌طوری که»). Of the 84
+ * forms in «…یکه» of the Wikipedia list the others are names («هنریکه»، «فردریکه»): a guess, yellow, and not where
+ * the text shows a name.
+ */
+function gluedKe(m: RegExpExecArray): PatternResult | null {
+    const w = m[0];
+    if (!/[یئ]ی?که$/.test(w) || w.length < 6 || isKnown(w) || (corpusBucket(w) ?? -1) > 10) return null;
+    const stem = w.slice(0, -2).replace(/\u200c$/, "");
+    const plain = stem.replace(/([او])ئی$/, "$1یی");
+    const base = plain.replace(/(?:یی|ی)$/, "");
+    const b = (x: string) => corpusBucket(x) ?? -1;
+    // the word before «که»: frequent itself, and a common noun, a pronoun or a glued «ب» form with its «ی»
+    const head = base.replace(/^(?:به\u200c?|ب|در|از|با|تا)(?=.{3})/, "");
+    const conj = /^(?:آنجا|اینجا|همان\u200c?طور|این\u200c?طور|آن\u200c?طور|طور|حال|صورت|وقت|هنگام|زمان|مادام)$/.test(head);
+    if (!conj && !(b(plain) >= 9 || b(stem) >= 9 || b(base) >= 12)) return null;
+    if (!(conj || commonNoun(base) || commonNoun(head) || GLUED_PRONOUNS.has(base))) return null;
+    if (b(base) < 11 && b(head) < 11) return null;
+    const start = m.index;
+    const end = start + w.length;
+    if (nameContext(m.input, start, end, "list") || surelyName(m.input, start, end) || foreignAround(m.input, start, end) || recurs(documentText(), w)) return null;
+    const to = plain + " که";
+    return { message: `«که» از کلمۀ پیش از خود جدا نوشته می‌شود: «${to}»`, replacement: to, fix: false, source: S_KE };
 }
 
 /** Adjectives: Hazm's list and the words Hazm's corpus tags AJ («سفید»، «قرمز»). */
@@ -401,7 +436,7 @@ export default createPatternRule(() => ({
                 if (spellingReady()) {
                     // a preposition or a conjunction glued to the word (1.16.0): asked before the lexicon, which holds «بمن»
                     if (!(gozarCorrection(m[0]) || MISSPELLED.has(m[0]) || misspelledHomophone(m[0]) || handledByShortcuts(m[0]))) {
-                        const g = glued(m, spokenAt(registerSegments(m.input), m.index));
+                        const g = glued(m, spokenAt(registerSegments(m.input), m.index)) ?? gluedKe(m);
                         if (g) return g;
                     }
                     // a spoken word spelt as another, rarer word (1.18.0, the owner: «ما ولا نداریم؛ شکل درست عامیانه والا»): a guess,
