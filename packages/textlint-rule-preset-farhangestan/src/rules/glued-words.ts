@@ -140,7 +140,8 @@ export function gluedWord(w: string, spokenSentence = false): Glued | null {
         const mi = /^ن?می/.test(r) && isVerb(r);
         let br = bucket(r);
         // «بدستم»، «بسرش»: a frequent common noun with a pronoun ending counts as the noun does (1.23.0)
-        if (p === "ب" && !full) {
+        // (1.24.0: after «با» and «از» too: «بادوستم»، «ازدستش»)
+        if ((p === "ب" && !full) || p === "با" || p === "از") {
             for (const e of POSSESSIVE) {
                 const stem = r.slice(0, -e.length);
                 if (r.endsWith(e) && stem.length >= 2 && commonNoun(stem) && bucket(stem) >= 12) br = Math.max(br, bucket(stem) - 3);

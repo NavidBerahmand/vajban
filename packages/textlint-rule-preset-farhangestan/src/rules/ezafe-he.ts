@@ -109,6 +109,16 @@ const NUMBERED = new Set([
     "ماده", "تبصره", "شماره", "صفحه", "جلسه", "شعبه", "دهه", "سده", "مورخه", "نسخه", "رتبه", "رده", "آیه", "سوره", "مرحله", "پایه", "طبقه",
     "گزینه", "مصوبه", "لایحه", "پرونده", "کلاسه", "قطعه", "فقره", "جزوه", "نمره", "ژانویه", "فوریه", "ژوئیه"
 ]);
+/** «بخشنامه شماره ۳۷۷۴»، «تبصره یک ماده ۱۸۶»، «تبصره یک آن»: the numbered thing `w` at `index` before «شماره» or its number in words. */
+function numberedInWords(input: string, index: number, w: string): boolean {
+    const after = input.slice(index).match(new RegExp(`^[^\\p{L}]*${w} +([\\p{L}]+)(?: +([\\p{L}\u200c]+))?`, "u"));
+    if (!after) return false;
+    const byNumber = after[1] === "شماره" && new RegExp(`${w} +شماره *[0-9۰-۹]`).test(input.slice(index, index + w.length + 20));
+    const inWords = /^(?:یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده)$/.test(after[1]) && !!after[2] && (numberedHead(after[2]) || after[2] === "آن");
+    if (!byNumber && !inWords) return false;
+    const prev = wordBefore(input, index);
+    return !(DETERMINERS.has(prev) || isNumberWord(prev) || informalLine(input, index));
+}
 function numberedHead(w: string): boolean {
     // «بخشنامه»، «آیین‌نامه»، «قطعنامه»، «نامه»; «نظریه»، «اطلاعیه»، «بیانیه»، «اصلاحیه»، «ابلاغیه»
     return NUMBERED.has(w) || /نامه$/.test(w) || /^(?:نظریه|اطلاعیه|بیانیه|اصلاحیه|ابلاغیه|اخطاریه|تأییدیه|اعلامیه)$/.test(w);
@@ -454,7 +464,10 @@ export default createPatternRule<Options>((options) => {
                     const w = m[1];
                     if (options.model === false || options.formal === false || !numberedHead(w) || !isKnown(w)) return null;
                     const prev = wordBefore(m.input, m.index);
-                    if (DETERMINERS.has(prev) || isNumberWord(prev) || /[0-9۰-۹]\s*$/.test(m.input.slice(Math.max(0, m.index - 3), m.index))) return null;
+                    // (but a number that is the number of another numbered thing: «تبصره یک ماده ۱۸۶»، «ماده ۱۸۶ و تبصره ۱ ماده ۱۸۶»; 1.24.0)
+                    const lead = m.input.slice(Math.max(0, m.index - 40), m.index).match(/([\p{L}\u200c]+) +(?:[\p{L}]+|[0-9۰-۹]+) +$/u)?.[1] ?? "";
+                    const numbersLead = numberedHead(lead) || numberedHead(lead.replace(/[ۀ]$/, "ه"));
+                    if ((DETERMINERS.has(prev) || isNumberWord(prev) || /[0-9۰-۹]\s*$/.test(m.input.slice(Math.max(0, m.index - 3), m.index))) && !(numbersLead && (isNumberWord(prev) || /[0-9۰-۹]\s*$/.test(m.input.slice(Math.max(0, m.index - 3), m.index))))) return null;
                     const rest = m.input.slice(m.index + m[0].length);
                     const num = rest.match(/^\(?[0-9۰-۹]+(?:[\/.٫\-][0-9۰-۹]+)*\)?/)?.[0] ?? "";
                     const after = rest.slice(num.length).match(/^ +([\p{L}\u200c]+)/u)?.[1] ?? "";
@@ -466,11 +479,25 @@ export default createPatternRule<Options>((options) => {
                 }
             },
             {
+                // a numbered thing before «شماره …» or before its number in words and what it belongs to: «بخشنامه شماره ۳۷۷۴»،
+                // «تبصره یک ماده ۱۸۶»، «تبصره یک آن» (1.24.0, the second long-text test)
+                pattern: new RegExp(`${START}((?:${LETTER}+${ZWNJ}?)?${LETTER}+ه) +(?=(${LETTER}+)(?: *[0-9۰-۹]| +(${LETTER}+)))`, "g"),
+                check: (m) => {
+                    const w = m[1];
+                    if (options.model === false || options.formal === false || !numberedHead(w) || !isKnown(w)) return null;
+                    if (!numberedInWords(m.input, m.index, w)) return null;
+                    const fixed = w.slice(0, -1) + T();
+                    return { message: `«${w}» پیش از شماره‌اش در حالت اضافه است: «${fixed} ${m[2]}»`, replacement: fixed, end: w.length, fix: false };
+                }
+            },
+            {
                 // the model: «خانه قبلی» → «خانۀ قبلی». Pronouns are handled above.
                 pattern: new RegExp(`${START}(${LETTER}{2,}ه)(?= +(${LETTER}+))`, "g"),
                 check: (m) => {
                     // «بهانه ء»: the ezafe typed as a separate hamza (the check below)
                     if (options.model === false || hasPronouncedHe(m[1]) || /^[ءٔ]/.test(m[2])) return null;
+                    // (the check above has it: «بخشنامه شماره ۳۷۷۴»)
+                    if (options.formal !== false && numberedHead(m[1]) && isKnown(m[1]) && numberedInWords(m.input, m.index, m[1])) return null;
                     // «اره» (آره)، «اینده» (آینده): the «آ» left out, typing-shortcuts' (1.6.0)
                     if (m[1] === "اره" || missingMadd(m[1])) return null;
                     // a verb, or a word that never comes before an ezafe's second part (1.5.2)
