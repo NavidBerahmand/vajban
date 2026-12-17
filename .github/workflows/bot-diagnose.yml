@@ -32,7 +32,6 @@ jobs:
             const t = base.repeat(60).slice(0, 3500);
             require("fs").writeFileSync("/tmp/long.json", JSON.stringify({ text: t, chat: { id: 1 }, message_id: 1 }));
             require("fs").writeFileSync("/tmp/short.json", JSON.stringify({ text: "اين كتاب خوبه", chat: { id: 1 }, message_id: 1 }));'
-          cp /tmp/message.js tgcloud/handlers/message.js
           for i in $(seq 1 100); do
             if [ $((i % 2)) = 0 ]; then f=/tmp/long.json; else f=/tmp/short.json; fi
             ( tgcloud run handlers/message "$(cat $f)" > /tmp/r$i.txt 2>&1 ) &
